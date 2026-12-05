@@ -25,6 +25,8 @@
 #define DHTTYPE DHT11
 #define LDR_PIN A0
 #define MOV_PIN 3
+#define LED_AMARILLO 4
+#define LED_ROJO 5
 
 // 1 = sensor PIR HC-SR501 (activo en HIGH)
 // 0 = boton pulsador del kit (activo en LOW con INPUT_PULLUP)
@@ -59,6 +61,8 @@ void setup() {
   dht.begin();
 
   pinMode(LDR_PIN, INPUT);
+pinMode(LED_AMARILLO, OUTPUT);
+pinMode(LED_ROJO, OUTPUT);
 #if USAR_PIR
   pinMode(MOV_PIN, INPUT);
 #else
@@ -113,4 +117,23 @@ void loop() {
   Serial.print(luz);
   Serial.print(",");
   Serial.println(movimiento);
+
+  // Manejar comandos serial desde Python para controlar LEDs
+  if (Serial.available() > 0) {
+    char cmd = Serial.read();
+    switch (cmd) {
+      case 'L': // Control LED amarillo (luz del simulador)
+        if (Serial.available() > 0) {
+          int estado = Serial.read() - '0';
+          digitalWrite(LED_AMARILLO, estado ? HIGH : LOW);
+        }
+        break;
+      case 'A': // Control LED rojo (alarma)
+        if (Serial.available() > 0) {
+          int estado = Serial.read() - '0';
+          digitalWrite(LED_ROJO, estado ? HIGH : LOW);
+        }
+        break;
+    }
+  }
 }

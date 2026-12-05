@@ -240,6 +240,19 @@ def main():
 
                 print(f"Red neuronal: {describir(decisiones, es_dia, clima)}")
                 enviar_al_simulador(datos, decisiones, modo, clima)
+
+                # Enviar comandos a los LEDs físicos en Arduino
+                # Usamos la misma conexion serial ya abierta para leer sensores
+                try:
+                    # LED amarillo: decision de luces (1=encendido, 0=apagado)
+                    arduino.write(f"L{int(decisiones['luz_encendida'])}\n".encode())
+                    # LED rojo: decision de alarma (1=encendido, 0=apagado)
+                    arduino.write(f"A{int(decisiones['alarma'])}\n".encode())
+                    # Pequeña pausa para que Arduino procese los comandos
+                    time.sleep(0.02)
+                except serial.SerialException as e:
+                    print(f"Error enviando a Arduino: {e}")
+
                 print("-" * 56)
 
             time.sleep(TIEMPO_ENTRE_LECTURAS)
