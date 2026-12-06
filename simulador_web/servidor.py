@@ -65,6 +65,13 @@ estado_actual = {
 
 INFO_RED = resumen_modelo()
 
+# Control de frecuencia de los mensajes de consola: a 10 lecturas/segundo,
+# imprimir cada una saturaria la terminal y frenaria el servidor. Se imprime
+# como maximo cada 0.5 s.
+_INTERVALO_LOG = 0.5
+_ultimo_log_arduino = 0.0
+_ultimo_log_esp32 = 0.0
+
 
 def decidir_actuadores(datos, modo=None, clima=None):
     """Ejecuta la red neuronal con las lecturas, el modo y el clima indicado."""
@@ -1242,7 +1249,7 @@ HTML_CASA = """<!DOCTYPE html>
       : Math.round(Math.max(0, Math.min(100, d.luz / 1023 * 100))) + ' %';
     valMov.textContent = numero(d.movimiento) === null ? '—' : (d.movimiento ? 'Sí' : 'No');
 
-    if (Date.now() - ultimoCambioLocal > 1500) {
+    if (Date.now() - ultimoCambioLocal > 800) {
       if (numero(d.temperatura) !== null) sliderTemp.value = d.temperatura;
       if (numero(d.luz) !== null) sliderLuz.value = d.luz;
       if (numero(d.humedad) !== null) sliderHum.value = d.humedad;
@@ -1354,7 +1361,8 @@ HTML_CASA = """<!DOCTYPE html>
   actualizarEtiquetas();
   crearClima();
   obtenerEstado();
-  setInterval(obtenerEstado, 500);
+  // Sondeo rapido (200 ms) para que los cambios se vean casi en tiempo real.
+  setInterval(obtenerEstado, 200);
 </script>
 </body>
 </html>"""
@@ -1397,13 +1405,17 @@ def _procesar_lecturas(datos, origen, accion="decision_red_neuronal"):
 @app.route('/comando', methods=['POST'])
 def recibir_comando():
     """Recibe las lecturas del Arduino (via ia_decisiones.py)."""
+    global _ultimo_log_arduino
     datos = request.get_json(silent=True) or {}
     nuevo = _procesar_lecturas(datos, "arduino")
 
-    print("Arduino -> red neuronal: modo=%s temp=%s hum=%s luz=%s mov=%s | %s" % (
-        nuevo.get("modo"), nuevo.get("temperatura"), nuevo.get("humedad"),
-        nuevo.get("luz"), nuevo.get("movimiento"),
-        ", ".join("%s=%s" % (k, "ON" if nuevo.get(k) else "OFF") for k in ACTUADORES)))
+    ahora = time.time()
+    if ahora - _ultimo_log_arduino >= _INTERVALO_LOG:
+        _ultimo_log_arduino = ahora
+        print("Arduino -> red neuronal: modo=%s temp=%s hum=%s luz=%s mov=%s | %s" % (
+            nuevo.get("modo"), nuevo.get("temperatura"), nuevo.get("humedad"),
+            nuevo.get("luz"), nuevo.get("movimiento"),
+            ", ".join("%s=%s" % (k, "ON" if nuevo.get(k) else "OFF") for k in ACTUADORES)))
     return jsonify(_estado_publico())
 
 
@@ -1418,13 +1430,17 @@ def recibir_sensores():
 @app.route('/esp32', methods=['POST'])
 def recibir_esp32():
     """Lecturas reales enviadas por la ESP32 por WiFi."""
+    global _ultimo_log_esp32
     datos = request.get_json(silent=True) or {}
     nuevo = _procesar_lecturas(datos, "esp32")
 
-    print("ESP32 WiFi -> red neuronal: modo=%s temp=%s hum=%s luz=%s mov=%s | %s" % (
-        nuevo.get("modo"), nuevo.get("temperatura"), nuevo.get("humedad"),
-        nuevo.get("luz"), nuevo.get("movimiento"),
-        ", ".join("%s=%s" % (k, "ON" if nuevo.get(k) else "OFF") for k in ACTUADORES)))
+    ahora = time.time()
+    if ahora - _ultimo_log_esp32 >= _INTERVALO_LOG:
+        _ultimo_log_esp32 = ahora
+        print("ESP32 WiFi -> red neuronal: modo=%s temp=%s hum=%s luz=%s mov=%s | %s" % (
+            nuevo.get("modo"), nuevo.get("temperatura"), nuevo.get("humedad"),
+            nuevo.get("luz"), nuevo.get("movimiento"),
+            ", ".join("%s=%s" % (k, "ON" if nuevo.get(k) else "OFF") for k in ACTUADORES)))
     return jsonify(_estado_publico())
 
 

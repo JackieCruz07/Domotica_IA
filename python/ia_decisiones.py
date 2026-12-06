@@ -51,17 +51,21 @@ BAUDIOS = 9600
 URL_SIMULADOR = "http://localhost:5001/comando"
 URL_ESTADO = "http://localhost:5001/estado"
 
-# Tiempo de espera entre procesamientos (segundos).
-# La lectura del puerto ya marca el ritmo real (el Arduino envia cada 0.5 s),
-# asi que este valor solo evita un bucle demasiado rapido.
-TIEMPO_ENTRE_LECTURAS = 0.05
+# Sesion HTTP reutilizable (keep-alive): evita abrir una conexion nueva en
+# cada ciclo GET+POST, lo que reduce la latencia de cada actualizacion.
+SESION_HTTP = requests.Session()
+
+# Tiempo de espera entre procesamientos (segundos). Muy bajo porque la
+# lectura del puerto ya marca el ritmo real (el Arduino envia cada 0.1 s).
+TIEMPO_ENTRE_LECTURAS = 0.005
 # =======================================================
 
 
 def conectar_arduino():
     """Intenta conectar con Arduino por puerto Serial."""
     try:
-        arduino = serial.Serial(PUERTO_ARDUINO, BAUDIOS, timeout=2)
+        # timeout corto para no bloquear si el buffer se vacia (respuesta rapida)
+        arduino = serial.Serial(PUERTO_ARDUINO, BAUDIOS, timeout=0.25)
         print(f"Conectado a Arduino en {PUERTO_ARDUINO} ({BAUDIOS} baudios)")
         time.sleep(2)  # esperar a que Arduino se reinicie
         # Descartar lo que el Arduino haya enviado durante el reinicio
@@ -151,7 +155,7 @@ def obtener_estado_simulador():
     Si el simulador no responde, se asume de dia y clima normal.
     """
     try:
-        respuesta = requests.get(URL_ESTADO, timeout=2)
+        respuesta = SESION_HTTP.get(URL_ESTADO, timeout=2)
         if respuesta.status_code == 200:
             datos = respuesta.json()
             modo = "noche" if datos.get("modo") == "noche" else "dia"
@@ -184,10 +188,8 @@ def enviar_al_simulador(datos_sensores, decisiones, modo, clima):
         datos[nombre] = bool(decisiones[nombre])
 
     try:
-        respuesta = requests.post(URL_SIMULADOR, json=datos, timeout=3)
-        if respuesta.status_code == 200:
-            print("Decision enviada al simulador.")
-        else:
+        respuesta = SESION_HTTP.post(URL_SIMULADOR, json=datos, timeout=3)
+        if respuesta.status_code != 200:
             print(f"Error del simulador: {respuesta.status_code}")
     except requests.ConnectionError:
         print("No se pudo conectar con el simulador web.")
@@ -215,17 +217,19 @@ def main():
     print("Presiona Ctrl+C para detener\n")
     print("-" * 56)
 
+    # La consola de Windows es lenta: imprimir en cada ciclo a 10 Hz frenaria
+    # el procesamiento. Se imprime como maximo ~2 veces por segundo, mientras
+    # la red, el envio al simulador y los LEDs se actualizan a maxima velocidad.
+    INTERVALO_IMPRESION = 0.5
+    ultima_impresion = 0.0
+    led_amarillo_prev = None
+    led_rojo_prev = None
+
     try:
         while True:
             datos = leer_datos_arduino(arduino)
 
             if datos is not None:
-                print(
-                    f"T: {datos['temperatura']:.1f} C | H: {datos['humedad']:.0f}% | "
-                    f"Luz: {datos['luz']} | "
-                    f"Movimiento: {'SI' if datos['movimiento'] else 'NO'}"
-                )
-
                 modo, clima = obtener_estado_simulador()
                 es_dia = modo == "dia"
 
@@ -238,22 +242,33 @@ def main():
                     clima,
                 )
 
-                print(f"Red neuronal: {describir(decisiones, es_dia, clima)}")
                 enviar_al_simulador(datos, decisiones, modo, clima)
 
-                # Enviar comandos a los LEDs físicos en Arduino
-                # Usamos la misma conexion serial ya abierta para leer sensores
+                # Enviar comandos a los LEDs fisicos en Arduino (solo si cambian,
+                # para no saturar el puerto serie). Usa la misma conexion abierta.
+                amarillo = bool(decisiones["luz_encendida"])
+                rojo = bool(decisiones["alarma"])
                 try:
-                    # LED amarillo: decision de luces (1=encendido, 0=apagado)
-                    arduino.write(f"L{int(decisiones['luz_encendida'])}\n".encode())
-                    # LED rojo: decision de alarma (1=encendido, 0=apagado)
-                    arduino.write(f"A{int(decisiones['alarma'])}\n".encode())
-                    # Pequeña pausa para que Arduino procese los comandos
-                    time.sleep(0.02)
+                    if amarillo != led_amarillo_prev:
+                        arduino.write(b"L1\n" if amarillo else b"L0\n")
+                        led_amarillo_prev = amarillo
+                    if rojo != led_rojo_prev:
+                        arduino.write(b"A1\n" if rojo else b"A0\n")
+                        led_rojo_prev = rojo
                 except serial.SerialException as e:
                     print(f"Error enviando a Arduino: {e}")
 
-                print("-" * 56)
+                # Impresion de consola limitada en frecuencia.
+                ahora = time.time()
+                if ahora - ultima_impresion >= INTERVALO_IMPRESION:
+                    ultima_impresion = ahora
+                    print(
+                        f"T: {datos['temperatura']:.1f} C | H: {datos['humedad']:.0f}% | "
+                        f"Luz: {datos['luz']} | "
+                        f"Movimiento: {'SI' if datos['movimiento'] else 'NO'}"
+                    )
+                    print(f"Red neuronal: {describir(decisiones, es_dia, clima)}")
+                    print("-" * 56)
 
             time.sleep(TIEMPO_ENTRE_LECTURAS)
 

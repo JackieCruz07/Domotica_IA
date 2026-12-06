@@ -143,9 +143,10 @@ Descarga e instala Arduino IDE desde: https://www.arduino.cc/
 
    El orden es: temperatura, humedad, luz (0-1023), movimiento (0/1).
 
-   El Arduino envia una linea **cada 0.5 s** para que el simulador reaccione
-   rapido. La temperatura y la humedad se leen del DHT11 cada 2 s (el sensor
-   es lento); la luz y el boton se actualizan en cada envio.
+   El Arduino envia una linea **cada 0.1 s (10 veces por segundo)** para que el
+   simulador refleje los cambios casi en tiempo real. La temperatura y la
+   humedad se leen del DHT11 cada 2 s (el sensor es lento); la luz y el boton
+   se actualizan en cada envio.
 
 > **Importante:** Mientras uses `ia_decisiones.py`, el Monitor Serial debe
 > estar **cerrado**, porque solo un programa puede usar el puerto COM a la vez.
@@ -432,7 +433,7 @@ Invoke-RestMethod -Uri "http://localhost:5001/clima" -Method Post `
 codigo/
 ├── arduino/
 │   └── arduino_sensores/
-│       └── arduino_sensores.ino  # Arduino Uno -> Serial (4 valores, cada 0.5 s)
+│       └── arduino_sensores.ino  # Arduino Uno -> Serial (4 valores, cada 0.1 s)
 ├── esp32/
 │   └── esp32_sensores.ino        # ESP32 -> WiFi HTTP /esp32
 ├── python/

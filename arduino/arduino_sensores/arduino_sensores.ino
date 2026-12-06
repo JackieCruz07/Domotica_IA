@@ -13,9 +13,13 @@
       * o sensor PIR HC-SR501 OUT -> pin 3 (pon USAR_PIR 1)
   - Alimentacion: 5V y GND del Arduino
 
-  Formato de salida (una linea cada 0.5 segundos):
+  Formato de salida (una linea cada 0.1 segundos = 10 por segundo):
       temperatura,humedad,luz,movimiento
       Ejemplo: 24.5,55.0,720,0
+
+  Entrada (comandos desde la PC, controlan los LEDs):
+      L1 / L0  -> LED amarillo encendido / apagado (luces del simulador)
+      A1 / A0  -> LED rojo encendido / apagado (alarma)
 */
 
 #include <DHT.h>
@@ -35,8 +39,10 @@
 // Tiempo que se mantiene "movimiento = 1" despues de pulsar el boton
 const unsigned long MOVIMIENTO_SOSTENIDO_MS = 8000;
 // Cada cuanto se envia una linea por Serial (rapido para el simulador)
-const unsigned long INTERVALO_ENVIO_MS = 500;
-// Cada cuanto se lee el DHT11 (es lento; no conviene leerlo mas seguido)
+// 100 ms = 10 lecturas por segundo -> cambios casi en tiempo real.
+const unsigned long INTERVALO_ENVIO_MS = 100;
+// Cada cuanto se lee el DHT11 (es lento; no conviene leerlo mas seguido).
+// El DHT11 entrega como maximo ~1 lectura/segundo, por eso 2 s es seguro.
 const unsigned long INTERVALO_DHT_MS = 2000;
 // =======================================================
 
@@ -56,13 +62,49 @@ unsigned long ultimoMovimiento = 0;
 unsigned long ultimoEnvio = 0;
 unsigned long ultimaLecturaDHT = 0;
 
+// Buffer para armar los comandos que llegan de la PC (ej: "L1", "A0")
+char bufferComando[16];
+uint8_t indiceComando = 0;
+
+// Lee los comandos seriales completos (terminados en salto de linea) y
+// actualiza los LEDs. Se llama en cada iteracion para que responda al
+// instante, sin esperar a la siguiente lectura de sensores.
+void procesarComandosSerial() {
+  while (Serial.available() > 0) {
+    char c = Serial.read();
+    if (c == '\n' || c == '\r') {
+      if (indiceComando > 0) {
+        char cmd = bufferComando[0];
+        bool tieneValor = false;
+        long valor = 0;
+        for (uint8_t i = 1; i < indiceComando; i++) {
+          char d = bufferComando[i];
+          if (d >= '0' && d <= '9') {
+            valor = valor * 10 + (d - '0');
+            tieneValor = true;
+          }
+        }
+        bool encender = tieneValor && (valor != 0);
+        if (cmd == 'L') {
+          digitalWrite(LED_AMARILLO, encender ? HIGH : LOW);  // luces
+        } else if (cmd == 'A') {
+          digitalWrite(LED_ROJO, encender ? HIGH : LOW);      // alarma
+        }
+        indiceComando = 0;
+      }
+    } else if (indiceComando < sizeof(bufferComando) - 1) {
+      bufferComando[indiceComando++] = c;
+    }
+  }
+}
+
 void setup() {
   Serial.begin(9600);
   dht.begin();
 
   pinMode(LDR_PIN, INPUT);
-pinMode(LED_AMARILLO, OUTPUT);
-pinMode(LED_ROJO, OUTPUT);
+  pinMode(LED_AMARILLO, OUTPUT);
+  pinMode(LED_ROJO, OUTPUT);
 #if USAR_PIR
   pinMode(MOV_PIN, INPUT);
 #else
@@ -78,6 +120,9 @@ pinMode(LED_ROJO, OUTPUT);
 void loop() {
   unsigned long ahora = millis();
 
+  // Atender primero los comandos de la PC (LEDs): respuesta inmediata.
+  procesarComandosSerial();
+
   // El DHT11 es lento: se lee cada 2 s y se conserva el ultimo valor valido.
   if (ahora - ultimaLecturaDHT >= INTERVALO_DHT_MS) {
     ultimaLecturaDHT = ahora;
@@ -89,7 +134,8 @@ void loop() {
     }
   }
 
-  // Luz y movimiento se envian cada 0.5 s para que el simulador reaccione rapido.
+  // Luz y movimiento se envian cada INTERVALO_ENVIO_MS (100 ms) para que el
+  // simulador refleje los cambios casi en tiempo real.
   if (ahora - ultimoEnvio < INTERVALO_ENVIO_MS) {
     return;
   }
@@ -117,23 +163,4 @@ void loop() {
   Serial.print(luz);
   Serial.print(",");
   Serial.println(movimiento);
-
-  // Manejar comandos serial desde Python para controlar LEDs
-  if (Serial.available() > 0) {
-    char cmd = Serial.read();
-    switch (cmd) {
-      case 'L': // Control LED amarillo (luz del simulador)
-        if (Serial.available() > 0) {
-          int estado = Serial.read() - '0';
-          digitalWrite(LED_AMARILLO, estado ? HIGH : LOW);
-        }
-        break;
-      case 'A': // Control LED rojo (alarma)
-        if (Serial.available() > 0) {
-          int estado = Serial.read() - '0';
-          digitalWrite(LED_ROJO, estado ? HIGH : LOW);
-        }
-        break;
-    }
-  }
 }
